@@ -1,0 +1,57 @@
+rules_version = '2';
+
+// الصقي المحتوى ده في Firebase Console ← Firestore Database ← Rules ← Publish
+// مهم: الإيميل في isAdmin() لازم يطابق ADMIN_EMAILS في src/config/admin.js
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    // أدمن = إيميله في القائمة + متفعّل (email_verified) علشان محدش يسجل بإيميلك قبلك
+    function isAdmin() {
+      return signedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email in ['ghramalfayd@gmail.com'];
+    }
+
+    // المنتجات والإعدادات: الكل يقرا، الأدمن بس يكتب
+    match /products/{id} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+    match /settings/{id} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // بيانات العملاء: العميل يقرا ويكتب بياناته هو، والأدمن يقرا الكل
+    match /users/{uid} {
+      allow read: if isAdmin() || (signedIn() && request.auth.uid == uid);
+      allow create, update: if signedIn() && request.auth.uid == uid;
+      allow delete: if isAdmin();
+    }
+
+    // الطلبات: العميل يعمل طلب بإسمه ويقرا طلباته بس، والأدمن يقرا ويعدّل ويحذف الكل
+    match /orders/{id} {
+      allow read: if isAdmin() || (signedIn() && resource.data.userId == request.auth.uid);
+      allow create: if signedIn() && request.resource.data.userId == request.auth.uid;
+      allow update: if isAdmin()
+        || (signedIn()
+            && resource.data.userId == request.auth.uid
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['emails']));
+      allow delete: if isAdmin();
+    }
+
+    // التقييمات: الكل يقرا، العميل يكتب ويعدّل ويحذف تقييمه هو، والأدمن يحذف أي تقييم
+    match /reviews/{id} {
+      allow read: if true;
+      allow create: if signedIn() && request.resource.data.userId == request.auth.uid;
+      allow update: if signedIn()
+        && resource.data.userId == request.auth.uid
+        && request.resource.data.userId == request.auth.uid;
+      allow delete: if isAdmin() || (signedIn() && resource.data.userId == request.auth.uid);
+    }
+  }
+}
